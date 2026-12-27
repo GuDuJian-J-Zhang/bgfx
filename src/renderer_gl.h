@@ -1181,6 +1181,10 @@ typedef uint64_t GLuint64;
 #	define GL_TEXTURE_LOD_BIAS 0x8501
 #endif // GL_TEXTURE_LOD_BIAS
 
+#ifndef GL_PROGRAM_POINT_SIZE
+#	define GL_PROGRAM_POINT_SIZE 0x8642
+#endif // GL_PROGRAM_POINT_SIZE
+
 #if BGFX_USE_EGL
 #	include "glcontext_egl.h"
 #elif BGFX_USE_HTML5

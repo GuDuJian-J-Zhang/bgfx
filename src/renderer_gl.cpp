@@ -731,6 +731,7 @@ namespace bgfx { namespace gl
 			NV_draw_instanced,
 			NV_instanced_arrays,
 			NV_occlusion_query,
+			NV_shader_noperspective_interpolation,
 			NV_texture_border_clamp,
 			NVX_gpu_memory_info,
 
@@ -825,7 +826,7 @@ namespace bgfx { namespace gl
 		{ "ARB_debug_output",                         BGFX_CONFIG_RENDERER_OPENGL >= 43, true  },
 		{ "ARB_depth_buffer_float",                   BGFX_CONFIG_RENDERER_OPENGL >= 33, true  },
 		{ "ARB_depth_clamp",                          BGFX_CONFIG_RENDERER_OPENGL >= 32, true  },
-		{ "ARB_draw_buffers_blend",                   BGFX_CONFIG_RENDERER_OPENGL >= 40, true  },
+		{ "ARB_draw_buffers_blend",                   BGFX_CONFIG_RENDERER_OPENGL >= 40 || BGFX_CONFIG_RENDERER_OPENGLES >= 32, true  },
 		{ "ARB_draw_indirect",                        BGFX_CONFIG_RENDERER_OPENGL >= 40, true  },
 		{ "ARB_draw_instanced",                       BGFX_CONFIG_RENDERER_OPENGL >= 33, true  },
 		{ "ARB_ES3_compatibility",                    BGFX_CONFIG_RENDERER_OPENGL >= 43, true  },
@@ -949,6 +950,7 @@ namespace bgfx { namespace gl
 		{ "NV_draw_instanced",                        false,                             true  }, // GLES2 extension.
 		{ "NV_instanced_arrays",                      false,                             true  }, // GLES2 extension.
 		{ "NV_occlusion_query",                       false,                             true  },
+		{ "NV_shader_noperspective_interpolation",    false,                             true  },
 		{ "NV_texture_border_clamp",                  false,                             true  }, // GLES2 extension.
 		{ "NVX_gpu_memory_info",                      false,                             true  },
 
@@ -1526,14 +1528,28 @@ namespace bgfx { namespace gl
 		}
 		else if (_target == GL_TEXTURE_2D_MULTISAMPLE)
 		{
-			glTexImage2DMultisample(
-				  _target
-				, _msaaQuality
-				, _internalFormat
-				, _width
-				, _height
-				, true
-				);
+			if (BX_ENABLED(BGFX_CONFIG_RENDERER_OPENGLES) && NULL != glTexStorage2DMultisample)
+			{
+				glTexStorage2DMultisample(
+					  _target
+					, _msaaQuality
+					, _internalFormat
+					, _width
+					, _height
+					, true
+					);
+			}
+			else
+			{
+				glTexImage2DMultisample(
+					  _target
+					, _msaaQuality
+					, _internalFormat
+					, _width
+					, _height
+					, true
+					);
+			}
 		}
 		else
 		{
@@ -2942,8 +2958,10 @@ namespace bgfx { namespace gl
 					;
 
 				if (BX_ENABLED(BX_PLATFORM_EMSCRIPTEN)
+				||  BX_ENABLED(BGFX_CONFIG_RENDERER_OPENGLES)
 				||  NULL == glPolygonMode)
 				{
+					// GLES has no glPolygonMode; Android may still return a non-NULL stub.
 					glPolygonMode = stubPolygonMode;
 				}
 
@@ -3130,7 +3148,8 @@ namespace bgfx { namespace gl
 					GL_CHECK(glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &m_maxAnisotropyDefault) );
 				}
 
-				if (s_extension[Extension::ARB_texture_multisample].m_supported
+				if (m_gles3
+				||  s_extension[Extension::ARB_texture_multisample].m_supported
 				||  s_extension[Extension::ANGLE_framebuffer_multisample].m_supported
 				||  s_extension[Extension::EXT_multisampled_render_to_texture].m_supported)
 				{
@@ -5393,7 +5412,8 @@ namespace bgfx { namespace gl
 				{
 					char log[1024];
 					GL_CHECK(glGetProgramInfoLog(m_id, sizeof(log), NULL, log) );
-					BX_TRACE("%d: %s", linked, log);
+					// Release builds compile BX_TRACE out; a dropped program otherwise fails silently.
+					bgfx::trace(__FILE__, uint16_t(__LINE__), "Failed to link program: %s\n", log);
 				}
 			}
 
@@ -7199,8 +7219,24 @@ namespace bgfx { namespace gl
 					if (s_renderGL->m_gles3)
 					{
 						bx::write(&writer, &err
-							, "#version 300 es\n"
-							  "precision %s float;\n"
+							, "#version %d es\n"
+							, BGFX_CONFIG_RENDERER_OPENGLES * 10
+							);
+
+						if (!bx::findIdentifierMatch(code, "noperspective").isEmpty() )
+						{
+							if (s_extension[Extension::NV_shader_noperspective_interpolation].m_supported)
+							{
+								bx::write(&writer, "#extension GL_NV_shader_noperspective_interpolation : enable\n", &err);
+							}
+							else
+							{
+								bx::write(&writer, "#define noperspective\n", &err);
+							}
+						}
+
+						bx::write(&writer, &err
+							, "precision %s float;\n"
 							, m_type == GL_FRAGMENT_SHADER ? "mediump" : "highp"
 							);
 					}
@@ -7280,7 +7316,8 @@ namespace bgfx { namespace gl
 							}
 						}
 
-						if (!bx::findIdentifierMatch(code, s_ARB_texture_multisample).isEmpty() )
+						if (!s_renderGL->m_gles3
+						&&  !bx::findIdentifierMatch(code, s_ARB_texture_multisample).isEmpty() )
 						{
 							bx::write(&writer, "#extension GL_ARB_texture_multisample : enable\n", &err);
 						}
@@ -7293,16 +7330,16 @@ namespace bgfx { namespace gl
 								bx::write(&writer, "#define gl_FragData bgfx_FragData\n", &err);
 							}
 						}
-						else if (!patchedFragData)
+						else if (!patchedFragData
+						     &&  !bx::findIdentifierMatch(code, "gl_FragColor").isEmpty()
+						     &&  bx::findIdentifierMatch(code, "bgfx_FragColor").isEmpty() )
 						{
-							if (bx::findIdentifierMatch(code, "bgfx_FragColor").isEmpty() )
-							{
-								bx::write(&writer
-									, "out vec4 bgfx_FragColor;\n"
-									  "#define gl_FragColor bgfx_FragColor\n"
-									, &err
-									);
-							}
+							// ESSL 3 rejects a second unlocated output, so only patch shaders that write gl_FragColor.
+							bx::write(&writer
+								, "out vec4 bgfx_FragColor;\n"
+								  "#define gl_FragColor bgfx_FragColor\n"
+								, &err
+								);
 						}
 					}
 					else
@@ -7697,7 +7734,22 @@ namespace bgfx { namespace gl
 						GL_CHECK(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fbo[1]) );
 
 						GL_CHECK(glReadBuffer(GL_COLOR_ATTACHMENT0 + colorIdx) );
-						GL_CHECK(glDrawBuffer(GL_COLOR_ATTACHMENT0 + colorIdx) );
+						if (BX_ENABLED(BGFX_CONFIG_RENDERER_OPENGL) )
+						{
+							GL_CHECK(glDrawBuffer(GL_COLOR_ATTACHMENT0 + colorIdx) );
+						}
+						else
+						{
+							// GLES has glDrawBuffers, not glDrawBuffer.
+							// DRAW_BUFFERi must be NONE or COLOR_ATTACHMENTi, so unused slots stay NONE.
+							GLenum drawBuffers[BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS];
+							for (uint32_t dd = 0; dd < colorIdx; ++dd)
+							{
+								drawBuffers[dd] = GL_NONE;
+							}
+							drawBuffers[colorIdx] = GL_COLOR_ATTACHMENT0 + colorIdx;
+							GL_CHECK(glDrawBuffers(GLsizei(colorIdx + 1), drawBuffers) );
+						}
 
 						colorIdx++;
 
@@ -8571,8 +8623,7 @@ namespace bgfx { namespace gl
 
 							const uint32_t numRt = getNumRt();
 
-							if (!BX_ENABLED(BGFX_CONFIG_RENDERER_OPENGL)
-							||  1 >= numRt
+							if (1 >= numRt
 							||  !independent)
 							{
 								if (enabled)
