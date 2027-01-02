@@ -1928,14 +1928,14 @@ namespace bgfx { namespace d3d12
 
 			m_pipelineStateCache.invalidate();
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_indexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_indexBuffers.getCapacity(); ++ii)
 			{
 				m_indexBuffers[ii].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_vertexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_vertexBuffers.getCapacity(); ++ii)
 			{
-				m_vertexBuffers[ii].destroy();
+				m_vertexBuffers[uint16_t(ii)].destroy();
 			}
 
 			for (uint32_t ii = 0; ii < BX_COUNTOF(m_shaders); ++ii)
@@ -3863,8 +3863,8 @@ namespace bgfx { namespace d3d12
 		uint32_t m_maxAnisotropy;
 		bool m_depthClamp;
 
-		BufferD3D12 m_indexBuffers[BGFX_CONFIG_MAX_INDEX_BUFFERS];
-		VertexBufferD3D12 m_vertexBuffers[BGFX_CONFIG_MAX_VERTEX_BUFFERS];
+		GrowableHandleArray<BufferD3D12> m_indexBuffers;
+		GrowableHandleArray<VertexBufferD3D12> m_vertexBuffers;
 		ShaderD3D12 m_shaders[BGFX_CONFIG_MAX_SHADERS];
 		ProgramD3D12 m_program[BGFX_CONFIG_MAX_PROGRAMS];
 		TextureD3D12 m_textures[BGFX_CONFIG_MAX_TEXTURES];

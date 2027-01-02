@@ -2154,6 +2154,11 @@ namespace bgfx
 		m_frameTimeLast = bx::getHPCounter();
 		m_flipAfterRender = !!(m_init.resolution.reset & BGFX_RESET_FLIP_AFTER_RENDER);
 
+		m_indexBufferHandle.init(BGFX_CONFIG_MAX_INDEX_BUFFERS);
+		m_vertexBufferHandle.init(BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+		m_indexBuffers.ensure(BGFX_CONFIG_MAX_INDEX_BUFFERS);
+		m_vertexBuffers.ensure(BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+
 		m_submit->create(_init.limits.minResourceCbSize);
 
 #if BGFX_CONFIG_MULTITHREADED
@@ -2234,6 +2239,10 @@ namespace bgfx
 			frame();
 			frame();
 			m_vertexLayoutRef.shutdown(m_layoutHandle);
+			m_indexBufferHandle.shutdown();
+			m_vertexBufferHandle.shutdown();
+			m_indexBuffers.reset();
+			m_vertexBuffers.reset();
 			m_submit->destroy();
 #if BGFX_CONFIG_MULTITHREADED
 			m_render->destroy();
@@ -2431,6 +2440,11 @@ namespace bgfx
 #undef CHECK_HANDLE_LEAK
 #undef CHECK_HANDLE_LEAK_NAME
 		}
+
+		m_indexBufferHandle.shutdown();
+		m_vertexBufferHandle.shutdown();
+		m_indexBuffers.reset();
+		m_vertexBuffers.reset();
 	}
 
 	void Context::freeDynamicBuffers()

@@ -2399,14 +2399,14 @@ VK_IMPORT_DEVICE
 				m_frameBuffers[ii].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_indexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_indexBuffers.getCapacity(); ++ii)
 			{
-				m_indexBuffers[ii].destroy();
+				m_indexBuffers[uint16_t(ii)].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_vertexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_vertexBuffers.getCapacity(); ++ii)
 			{
-				m_vertexBuffers[ii].destroy();
+				m_vertexBuffers[uint16_t(ii)].destroy();
 			}
 
 			for (uint32_t ii = 0; ii < BX_COUNTOF(m_shaders); ++ii)
@@ -4874,8 +4874,8 @@ VK_IMPORT_DEVICE
 		void* m_renderDocDll;
 		void* m_vulkan1Dll;
 
-		IndexBufferVK  m_indexBuffers[BGFX_CONFIG_MAX_INDEX_BUFFERS];
-		VertexBufferVK m_vertexBuffers[BGFX_CONFIG_MAX_VERTEX_BUFFERS];
+		GrowableHandleArray<IndexBufferVK>  m_indexBuffers;
+		GrowableHandleArray<VertexBufferVK> m_vertexBuffers;
 		ShaderVK       m_shaders[BGFX_CONFIG_MAX_SHADERS];
 		ProgramVK      m_program[BGFX_CONFIG_MAX_PROGRAMS];
 		TextureVK      m_textures[BGFX_CONFIG_MAX_TEXTURES];
