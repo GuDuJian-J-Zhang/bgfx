@@ -464,6 +464,13 @@ namespace bgfx
 		return &g_internalData;
 	}
 
+	uintptr_t getInternal(TextureHandle _handle)
+	{
+		BGFX_CHECK_RENDER_THREAD();
+		RendererContextI* rci = s_ctx->m_renderCtx;
+		return rci->getInternal(_handle);
+	}
+
 	uintptr_t overrideInternal(TextureHandle _handle, uintptr_t _ptr, uint16_t _layerIndex)
 	{
 		BGFX_CHECK_RENDER_THREAD();
@@ -1123,6 +1130,9 @@ namespace bgfx
 	{
 		"sampler1",
 		NULL,
+		"float",
+		"vec2",
+		"vec3",
 		"vec4",
 		"mat3",
 		"mat4",
@@ -1689,6 +1699,9 @@ namespace bgfx
 		4*sizeof(float),
 		3*3*sizeof(float),
 		4*4*sizeof(float),
+		sizeof(float),
+		2 * sizeof(float),
+		3 * sizeof(float),
 		1,
 	};
 	static_assert(UniformType::Count+1 == BX_COUNTOF(g_uniformTypeSize), "Must match UniformType::Enum!");
@@ -2141,6 +2154,11 @@ namespace bgfx
 		m_frameTimeLast = bx::getHPCounter();
 		m_flipAfterRender = !!(m_init.resolution.reset & BGFX_RESET_FLIP_AFTER_RENDER);
 
+		m_indexBufferHandle.init(BGFX_CONFIG_MAX_INDEX_BUFFERS);
+		m_vertexBufferHandle.init(BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+		m_indexBuffers.ensure(BGFX_CONFIG_MAX_INDEX_BUFFERS);
+		m_vertexBuffers.ensure(BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+
 		m_submit->create(_init.limits.minResourceCbSize);
 
 #if BGFX_CONFIG_MULTITHREADED
@@ -2221,6 +2239,10 @@ namespace bgfx
 			frame();
 			frame();
 			m_vertexLayoutRef.shutdown(m_layoutHandle);
+			m_indexBufferHandle.shutdown();
+			m_vertexBufferHandle.shutdown();
+			m_indexBuffers.reset();
+			m_vertexBuffers.reset();
 			m_submit->destroy();
 #if BGFX_CONFIG_MULTITHREADED
 			m_render->destroy();
@@ -2418,6 +2440,11 @@ namespace bgfx
 #undef CHECK_HANDLE_LEAK
 #undef CHECK_HANDLE_LEAK_NAME
 		}
+
+		m_indexBufferHandle.shutdown();
+		m_vertexBufferHandle.shutdown();
+		m_indexBuffers.reset();
+		m_vertexBuffers.reset();
 	}
 
 	void Context::freeDynamicBuffers()
@@ -2711,6 +2738,20 @@ namespace bgfx
 					{
 						const ScreenShot& screenShot = m_render->m_screenShot[ii];
 						m_renderCtx->requestScreenShot(screenShot.handle, screenShot.filePath.getCPtr() );
+					}
+
+					if (m_render->m_gpuPickingData.mpColorData || m_render->m_gpuPickingData.mpDepthData)
+					{
+						m_renderCtx->setGPUPickingData(m_render->m_gpuPickingData);
+					}
+
+					for (uint8_t ii = 0; ii < m_render->m_screenCaptureDataList.size(); ++ii)
+					{
+						if (m_render->m_screenCaptureDataList[ii].mpPixelData)
+						{
+							m_render->m_screenCaptureDataList[ii].mFrameStamp = m_render->m_frameNum;
+							m_renderCtx->setScreenCaptureData(m_render->m_screenCaptureDataList[ii]);
+						}
 					}
 				}
 			}
@@ -3382,7 +3423,12 @@ namespace bgfx
 					const Memory* mem;
 					_cmdbuf.read(mem);
 
-					m_renderCtx->createShader(handle, mem);
+					bool isBinaryCode = false;
+					_cmdbuf.read(isBinaryCode);
+
+					EShaderType tShaderType = EShaderType::Count;
+					_cmdbuf.read(tShaderType);
+					m_renderCtx->createShader(handle, mem, isBinaryCode, tShaderType);
 
 					release(mem);
 				}
@@ -4690,6 +4736,12 @@ namespace bgfx
 		return s_ctx->createShader(_mem);
 	}
 
+	ShaderHandle createShader(const Memory* _mem, EShaderType _shaderType, const UniformDescription* _uniforms, uint16_t _uniformCount)
+	{
+		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+		return s_ctx->createShader(_mem, _shaderType, _uniforms, _uniformCount);
+	}
+
 	uint16_t getShaderUniforms(ShaderHandle _handle, UniformHandle* _uniforms, uint16_t _max)
 	{
 		BX_WARN(NULL == _uniforms || 0 != _max
@@ -5074,6 +5126,17 @@ namespace bgfx
 			);
 
 		BGFX_ERROR_CHECK(false
+			|| 0 == (_flags & BGFX_TEXTURE_SRGB)
+			|| 0 == (_flags & BGFX_TEXTURE_RT_MASK)
+			|| 0 != (g_caps.formats[_format] & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER_SRGB)
+			, _err
+			, BGFX_ERROR_TEXTURE_VALIDATION
+			, "sRGB render target for this texture format is not supported."
+			, "Texture format: %s."
+			, getName(_format)
+			);
+
+		BGFX_ERROR_CHECK(false
 			|| 0 == (_flags & BGFX_TEXTURE_MSAA_SAMPLE)
 			|| 0 != (g_caps.formats[_format] & BGFX_CAPS_FORMAT_TEXTURE_MSAA)
 			, _err
@@ -5142,7 +5205,7 @@ namespace bgfx
 			; ++ptr
 			)
 		{
-			result &= bx::isAlphaNum(*ptr) || '_' == *ptr;
+			result &= bx::isAlphaNum(*ptr) || '_' == *ptr || '[' == *ptr || ']' == *ptr || '.' == *ptr;
 		}
 
 		BGFX_ERROR_CHECK(false
@@ -5984,6 +6047,18 @@ namespace bgfx
 	{
 		BGFX_CHECK_API_THREAD();
 		s_ctx->requestScreenShot(_handle, _filePath);
+	}
+
+	void setGPUPickingData(const GPUPickingData& _data)
+	{
+		BGFX_CHECK_API_THREAD();
+		s_ctx->setGPUPickingData(_data);
+	}
+
+	void setScreenCaptureData(const ScreenCaptureData& _data)
+	{
+		BGFX_CHECK_API_THREAD();
+		s_ctx->setScreenCaptureData(_data);
 	}
 
 #undef BGFX_CHECK_ENCODER0

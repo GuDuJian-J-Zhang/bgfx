@@ -148,7 +148,7 @@ namespace bgfx { namespace noop
 		{
 		}
 
-		void createShader(ShaderHandle /*_handle*/, const Memory* /*_mem*/) override
+		void createShader(ShaderHandle /*_handle*/, const Memory* /*_mem*/, bool isBinaryCode, EShaderType tShaderType) override
 		{
 		}
 
@@ -215,6 +215,14 @@ namespace bgfx { namespace noop
 		}
 
 		void requestScreenShot(FrameBufferHandle /*_handle*/, const char* /*_filePath*/) override
+		{
+		}
+
+		void setGPUPickingData(const GPUPickingData& /*_data*/) override
+		{
+		}
+
+		void setScreenCaptureData(const ScreenCaptureData& /*_data*/) override
 		{
 		}
 

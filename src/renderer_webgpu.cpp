@@ -1483,14 +1483,14 @@ WGPU_IMPORT
 				m_frameBuffers[ii].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_indexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_indexBuffers.getCapacity(); ++ii)
 			{
-				m_indexBuffers[ii].destroy();
+				m_indexBuffers[uint16_t(ii)].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_vertexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_vertexBuffers.getCapacity(); ++ii)
 			{
-				m_vertexBuffers[ii].destroy();
+				m_vertexBuffers[uint16_t(ii)].destroy();
 			}
 
 			for (uint32_t ii = 0; ii < BX_COUNTOF(m_shaders); ++ii)
@@ -3302,8 +3302,8 @@ WGPU_IMPORT
 		WGPUTexture     m_mipGenStubTexture;
 		WGPUTextureView m_mipGenStubTextureView[3];
 
-		IndexBufferWGPU  m_indexBuffers[BGFX_CONFIG_MAX_INDEX_BUFFERS];
-		VertexBufferWGPU m_vertexBuffers[BGFX_CONFIG_MAX_VERTEX_BUFFERS];
+		GrowableHandleArray<IndexBufferWGPU>  m_indexBuffers;
+		GrowableHandleArray<VertexBufferWGPU> m_vertexBuffers;
 		ShaderWGPU       m_shaders[BGFX_CONFIG_MAX_SHADERS];
 		ProgramWGPU      m_program[BGFX_CONFIG_MAX_PROGRAMS];
 		TextureWGPU      m_textures[BGFX_CONFIG_MAX_TEXTURES];

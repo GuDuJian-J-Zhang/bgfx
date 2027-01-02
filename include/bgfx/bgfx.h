@@ -17,6 +17,8 @@
 #include <stdarg.h> // va_list
 #include <stdint.h> // uint32_t
 #include <stdlib.h> // NULL
+#include <string>
+#include <functional>
 
 #include "defines.h"
 
@@ -286,9 +288,14 @@ namespace bgfx
 		{
 			Sampler, //!< Sampler.
 			End,     //!< Reserved, do not use.
+
 			Vec4,    //!< 4 floats vector.
 			Mat3,    //!< 3x3 matrix.
 			Mat4,    //!< 4x4 matrix.
+
+			Float,   //!< float
+			Vec2,    //!< 2 floats vector
+			Vec3,    //!< 3 floats vector
 
 			Count
 		};
@@ -484,6 +491,21 @@ namespace bgfx
 		};
 	};
 
+	enum EShaderType: uint8_t
+	{
+		Vertex = 0,
+		Fragment,
+
+		Count
+	};
+
+    struct UniformDescription
+	{
+		const std::string mName{};
+		UniformType::Enum mType{ UniformType::Enum::Count };
+		uint16_t mCount{ 0 };
+	};
+	
 	constexpr uint16_t kInvalidHandle = UINT16_MAX;
 
 	/// View id.
@@ -577,6 +599,7 @@ namespace bgfx
 		                                        ///    - `BGFX_CAPS_FORMAT_TEXTURE_MIP_AUTOGEN` - Texture format supports auto-generated
 		                                        ///      mips.
 		                                        ///    - `BGFX_CAPS_FORMAT_TEXTURE_BACKBUFFER` - Texture format can be used as back buffer format.
+		                                        ///    - `BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER_SRGB` - Texture format can be used as sRGB frame buffer (hardware gamma encoding).
 	};
 
 	/// Internal data.
@@ -1924,6 +1947,33 @@ namespace bgfx
 		, void* _userData
 		);
 
+
+	using GPUPickingCallback = std::function<void(bool)>;
+	struct GPUPickingData
+	{
+		FrameBufferHandle mHandle{ bgfx::kInvalidHandle };
+		uint8_t* mpColorData{ nullptr };
+		uint8_t* mpDepthData{ nullptr };
+		uint16_t mViewportLeft{ 0 };
+		uint16_t mViewportBottom{ 0 };
+		uint16_t mViewportWidth{ 0 };
+		uint16_t mViewportHeight{ 0 };
+		GPUPickingCallback mCB{ nullptr };
+	};
+
+	using ScreenCaptureCallback = std::function<void(bool, uint64_t)>;
+	struct ScreenCaptureData
+	{
+		FrameBufferHandle mHandle{ bgfx::kInvalidHandle };
+		uint8_t* mpPixelData{ nullptr };
+		ScreenCaptureCallback mCB{ nullptr };
+		uint16_t mViewportLeft{ 0 };
+		uint16_t mViewportBottom{ 0 };
+		uint16_t mViewportWidth{ 0 };
+		uint16_t mViewportHeight{ 0 };
+		uint64_t mFrameStamp{ 0 };
+	};
+
 	/// Pack vertex attribute into vertex stream format.
 	///
 	/// @param[in] _input Value to be packed into vertex stream.
@@ -2725,6 +2775,9 @@ namespace bgfx
 	/// @attention C99's equivalent binding is `bgfx_create_shader`.
 	///
 	ShaderHandle createShader(const Memory* _mem);
+
+	// create shader from raw code such as glsl
+	ShaderHandle createShader(const Memory* _mem, EShaderType _shaderType, const UniformDescription* _uniforms, uint16_t _uniformCount);
 
 	/// Returns the number of uniforms and uniform handles used inside a shader.
 	///
@@ -3895,6 +3948,20 @@ namespace bgfx
 	///
 	const InternalData* getInternalData();
 
+	/// Get native API pointer for an internal texture.
+	///
+	/// @param[in] _handle Texture handle.
+	///
+	/// @returns Native API pointer to texture. If result is 0, texture is not created
+	///   yet from the main thread.
+	///
+	/// @attention It's expected you understand some bgfx internals before you
+	///   use this call.
+	///
+	/// @warning Must be called only on render thread.
+	///
+	uintptr_t getInternal(TextureHandle _handle);
+
 	/// Override internal texture with externally created texture. Previously
 	/// created internal texture will released.
 	///
@@ -4667,6 +4734,27 @@ namespace bgfx
 		, uint16_t _height = UINT16_MAX
 		, uint16_t _depth = UINT16_MAX
 		);
+
+	/// Request screen shot of window back buffer.
+	///
+	/// @param[in] _handle Frame buffer handle. If handle is `BGFX_INVALID_HANDLE` request will be
+	///   made for main window back buffer.
+	/// @param[in] _filePath Will be passed to `bgfx::CallbackI::screenShot` callback.
+	///
+	/// @remarks
+	///   `bgfx::CallbackI::screenShot` must be implemented.
+	///
+	/// @attention Frame buffer handle must be created with OS' target native window handle.
+	/// @attention C99's equivalent binding is `bgfx_request_screen_shot`.
+	///
+	void requestScreenShot(
+		  FrameBufferHandle _handle
+		, const char* _filePath
+		);
+
+	void setGPUPickingData(const GPUPickingData& _data);
+
+	void setScreenCaptureData(const ScreenCaptureData& _data);
 
 } // namespace bgfx
 

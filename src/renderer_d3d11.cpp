@@ -1589,12 +1589,20 @@ namespace bgfx { namespace d3d11
 										: BGFX_CAPS_FORMAT_TEXTURE_NONE
 										;
 
-								support |= 0 != (data.OutFormatSupport & (0
-										| D3D11_FORMAT_SUPPORT_DISPLAY
-										) )
-										? BGFX_CAPS_FORMAT_TEXTURE_BACKBUFFER
-										: BGFX_CAPS_FORMAT_TEXTURE_NONE
-										;
+							support |= 0 != (data.OutFormatSupport & (0
+									| D3D11_FORMAT_SUPPORT_DISPLAY
+									) )
+									? BGFX_CAPS_FORMAT_TEXTURE_BACKBUFFER
+									: BGFX_CAPS_FORMAT_TEXTURE_NONE
+									;
+
+							support |= 0 != (data.OutFormatSupport & (0
+									| D3D11_FORMAT_SUPPORT_RENDER_TARGET
+									| D3D11_FORMAT_SUPPORT_DEPTH_STENCIL
+									) )
+									? BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER_SRGB
+									: BGFX_CAPS_FORMAT_TEXTURE_NONE
+									;
 							}
 							else
 							{
@@ -1611,6 +1619,7 @@ namespace bgfx { namespace d3d11
 								| BGFX_CAPS_FORMAT_TEXTURE_2D_SRGB
 								| BGFX_CAPS_FORMAT_TEXTURE_3D_SRGB
 								| BGFX_CAPS_FORMAT_TEXTURE_CUBE_SRGB
+								| BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER_SRGB
 								;
 						}
 					}
@@ -1751,14 +1760,14 @@ namespace bgfx { namespace d3d11
 				m_frameBuffers[ii].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_indexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_indexBuffers.getCapacity(); ++ii)
 			{
-				m_indexBuffers[ii].destroy();
+				m_indexBuffers[uint16_t(ii)].destroy();
 			}
 
-			for (uint32_t ii = 0; ii < BX_COUNTOF(m_vertexBuffers); ++ii)
+			for (uint32_t ii = 0; ii < m_vertexBuffers.getCapacity(); ++ii)
 			{
-				m_vertexBuffers[ii].destroy();
+				m_vertexBuffers[uint16_t(ii)].destroy();
 			}
 
 			for (uint32_t ii = 0; ii < BX_COUNTOF(m_shaders); ++ii)
@@ -1870,7 +1879,7 @@ namespace bgfx { namespace d3d11
 			m_vertexBuffers[_handle.idx].destroy();
 		}
 
-		void createShader(ShaderHandle _handle, const Memory* _mem) override
+		void createShader(ShaderHandle _handle, const Memory* _mem, bool isBinaryCode, EShaderType tShaderType) override
 		{
 			m_shaders[_handle.idx].create(_mem);
 		}
@@ -2124,6 +2133,14 @@ namespace bgfx { namespace d3d11
 			}
 
 			DX_RELEASE(backBuffer, 0);
+		}
+
+		void setGPUPickingData(const GPUPickingData& /*_data*/) override
+		{
+		}
+
+		void setScreenCaptureData(const ScreenCaptureData& /*_data*/) override
+		{
 		}
 
 		void updateViewName(ViewId _id, const char* _name) override
@@ -3698,8 +3715,8 @@ namespace bgfx { namespace d3d11
 		bool m_depthClamp;
 		bool m_wireframe;
 
-		IndexBufferD3D11 m_indexBuffers[BGFX_CONFIG_MAX_INDEX_BUFFERS];
-		VertexBufferD3D11 m_vertexBuffers[BGFX_CONFIG_MAX_VERTEX_BUFFERS];
+		GrowableHandleArray<IndexBufferD3D11> m_indexBuffers;
+		GrowableHandleArray<VertexBufferD3D11> m_vertexBuffers;
 		ShaderD3D11 m_shaders[BGFX_CONFIG_MAX_SHADERS];
 		ProgramD3D11 m_program[BGFX_CONFIG_MAX_PROGRAMS];
 		TextureD3D11 m_textures[BGFX_CONFIG_MAX_TEXTURES];

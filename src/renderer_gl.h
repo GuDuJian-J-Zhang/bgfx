@@ -22,8 +22,13 @@
 	|| BX_PLATFORM_WINDOWS                              \
 	) )
 
+#define BGFX_USE_CGL (BGFX_CONFIG_RENDERER_OPENGL && (0 \
+	|| BX_PLATFORM_OSX                              \
+	) )
+
 #define BGFX_USE_GL_DYNAMIC_LIB (0 \
 	|| BX_PLATFORM_LINUX           \
+	|| BX_PLATFORM_OSX             \
 	|| BX_PLATFORM_WINDOWS         \
 	)
 
@@ -59,13 +64,29 @@
 
 #if BGFX_CONFIG_RENDERER_OPENGL
 #	if BGFX_CONFIG_RENDERER_OPENGL >= 31
+#       if BX_PLATFORM_OSX
+#           define GL_GLEXT_PROTOTYPES 1
+#       endif
 #		include <gl/glcorearb.h>
+#		if BX_PLATFORM_OSX
+#			define GL_ARB_shader_objects // OSX collsion with GLhandleARB in gltypes.h
+#		endif // BX_PLATFORM_OSX
 #	else
 #		if BX_PLATFORM_LINUX
 #			define GL_PROTOTYPES
 #			define GL_GLEXT_LEGACY
 #			include <GL/gl.h>
 #			undef GL_PROTOTYPES
+#		elif BX_PLATFORM_OSX
+#			define GL_GLEXT_LEGACY
+#			define long ptrdiff_t
+#			include <OpenGL/gl.h>
+#			undef long
+#			undef GL_VERSION_1_2
+#			undef GL_VERSION_1_3
+#			undef GL_VERSION_1_4
+#			undef GL_VERSION_1_5
+#			undef GL_VERSION_2_0
 #		elif BX_PLATFORM_WINDOWS
 #			ifndef WIN32_LEAN_AND_MEAN
 #				define WIN32_LEAN_AND_MEAN
@@ -82,9 +103,20 @@
 #elif BGFX_CONFIG_RENDERER_OPENGLES
 typedef double GLdouble;
 #	if BGFX_CONFIG_RENDERER_OPENGLES < 30
-#		include <GLES2/gl2platform.h>
-#		include <GLES2/gl2.h>
-#		include <GLES2/gl2ext.h>
+#		if BX_PLATFORM_IOS
+#			include <OpenGLES/ES2/gl.h>
+#			include <OpenGLES/ES2/glext.h>
+//#define GL_UNSIGNED_INT_10_10_10_2_OES                          0x8DF6
+#define GL_UNSIGNED_INT_2_10_10_10_REV_EXT                      0x8368
+#define GL_TEXTURE_3D_OES                                       0x806F
+#define GL_SAMPLER_3D_OES                                       0x8B5F
+#define GL_TEXTURE_WRAP_R_OES                                   0x8072
+#define GL_PROGRAM_BINARY_LENGTH_OES                            0x8741
+#		else
+#			include <GLES2/gl2platform.h>
+#			include <GLES2/gl2.h>
+#			include <GLES2/gl2ext.h>
+#		endif // BX_PLATFORM_
 typedef int64_t  GLint64;
 typedef uint64_t GLuint64;
 #		define GL_PROGRAM_BINARY_LENGTH GL_PROGRAM_BINARY_LENGTH_OES
@@ -1149,13 +1181,21 @@ typedef uint64_t GLuint64;
 #	define GL_TEXTURE_LOD_BIAS 0x8501
 #endif // GL_TEXTURE_LOD_BIAS
 
+#ifndef GL_PROGRAM_POINT_SIZE
+#	define GL_PROGRAM_POINT_SIZE 0x8642
+#endif // GL_PROGRAM_POINT_SIZE
+
 #if BGFX_USE_EGL
 #	include "glcontext_egl.h"
 #elif BGFX_USE_HTML5
 #	include "glcontext_html5.h"
 #elif BGFX_USE_WGL
 #	include "glcontext_wgl.h"
-#endif // BGFX_USE_*
+#elif BX_PLATFORM_OSX
+#	include "glcontext_nsgl.h"
+#elif BX_PLATFORM_IOS
+#	include "glcontext_eagl.h"
+#endif // BX_PLATFORM_
 
 #ifndef GL_APIENTRY
 #	define GL_APIENTRY APIENTRY
@@ -1209,11 +1249,49 @@ namespace bgfx { namespace gl
 	class UniformStateCache
 	{
 	public:
-		struct f4   { float val[ 4]; bool operator ==(const f4   &rhs) { const uint64_t *a = (const uint64_t *)this; const uint64_t *b = (const uint64_t *)&rhs; return a[0] == b[0] && a[1] == b[1]; }};
+		struct f1 {
+			float val;
+			bool operator ==(const f1& rhs)
+			{
+				const uint32_t* a = (const uint32_t*)this;
+				const uint32_t* b = (const uint32_t*)&rhs;
+				return a[0] == b[0];
+			}
+		};
+		struct f2 {
+			float val[2];
+			bool operator ==(const f2& rhs)
+			{
+				const uint64_t* a = (const uint64_t*)this;
+				const uint64_t* b = (const uint64_t*)&rhs;
+				return a[0] == b[0];
+			}
+		};
+		struct f3 {
+			float val[3];
+			bool operator ==(const f3& rhs)
+			{
+				const uint64_t* a = (const uint64_t*)this;
+				const uint64_t* b = (const uint64_t*)&rhs;
+				return a[0] == b[0] && ((const uint32_t*)a)[2] == ((const uint32_t*)b)[2];
+			}
+		};
+		struct f4   {
+			float val[ 4];
+			bool operator ==(const f4   &rhs)
+			{
+				const uint64_t *a = (const uint64_t *)this;
+				const uint64_t *b = (const uint64_t *)&rhs;
+				return a[0] == b[0] && a[1] == b[1];
+			}
+		};
 		struct f3x3 { float val[ 9]; bool operator ==(const f3x3 &rhs) { const uint64_t *a = (const uint64_t *)this; const uint64_t *b = (const uint64_t *)&rhs; return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && ((const uint32_t*)a)[8] == ((const uint32_t*)b)[8]; }};
 		struct f4x4 { float val[16]; bool operator ==(const f4x4 &rhs) { const uint64_t *a = (const uint64_t *)this; const uint64_t *b = (const uint64_t *)&rhs; return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5] && a[6] == b[6] && a[7] == b[7]; }};
 
 		typedef stl::unordered_map<uint64_t, int>  IMap;
+		typedef stl::unordered_map<uint64_t, f1>   F1Map;
+		typedef stl::unordered_map<uint64_t, f2>   F2Map;
+		typedef stl::unordered_map<uint64_t, f3>   F3Map;
 		typedef stl::unordered_map<uint64_t, f4>   F4Map;
 		typedef stl::unordered_map<uint64_t, f3x3> F3x3Map;
 		typedef stl::unordered_map<uint64_t, f4x4> F4x4Map;
@@ -1268,6 +1346,9 @@ namespace bgfx { namespace gl
 		GLuint m_currentProgram;
 
 		IMap    m_uniformiCacheMap;
+		F1Map   m_uniformf1CacheMap;
+		F2Map   m_uniformf2CacheMap;
+		F3Map   m_uniformf3CacheMap;
 		F4Map   m_uniformf4CacheMap;
 		F3x3Map m_uniformf3x3CacheMap;
 		F4x4Map m_uniformf4x4CacheMap;
@@ -1278,6 +1359,15 @@ namespace bgfx { namespace gl
 
 	template<>
 	inline UniformStateCache::IMap& UniformStateCache::getUniformCache() { return m_uniformiCacheMap; }
+
+	template<>
+	inline UniformStateCache::F1Map& UniformStateCache::getUniformCache() { return m_uniformf1CacheMap; }
+
+	template<>
+	inline UniformStateCache::F2Map& UniformStateCache::getUniformCache() { return m_uniformf2CacheMap; }
+
+	template<>
+	inline UniformStateCache::F3Map& UniformStateCache::getUniformCache() { return m_uniformf3CacheMap; }
 
 	template<>
 	inline UniformStateCache::F4Map& UniformStateCache::getUniformCache() { return m_uniformf4CacheMap; }
@@ -1452,7 +1542,7 @@ namespace bgfx { namespace gl
 		}
 
 		bool init(GLenum _target, uint32_t _width, uint32_t _height, uint32_t _depth, uint8_t _numMips, uint64_t _flags);
-		void create(const Memory* _mem, uint64_t _flags, uint8_t _skip);
+		void create(const Memory* _mem, uint64_t _flags, uint8_t _skip, uint64_t _external = 0);
 		void destroy();
 		void overrideInternal(uintptr_t _ptr);
 		void update(uint8_t _side, uint8_t _mip, const Rect& _rect, uint16_t _z, uint16_t _depth, uint16_t _pitch, const Memory* _mem);
@@ -1482,6 +1572,11 @@ namespace bgfx { namespace gl
 		uint8_t m_numMips;
 		uint8_t m_requestedFormat;
 		uint8_t m_textureFormat;
+
+		// for buffer texture
+		uint32_t m_bufferId{ UINT32_MAX };
+		uint32_t m_bufferSize{ 0 };
+		// end for buffer texture
 	};
 
 	struct ShaderGL
@@ -1493,7 +1588,7 @@ namespace bgfx { namespace gl
 		{
 		}
 
-		void create(const Memory* _mem);
+		void create(const Memory* _mem, bool isBinaryCode, EShaderType tShaderType);
 		void destroy();
 
 		GLuint m_id;

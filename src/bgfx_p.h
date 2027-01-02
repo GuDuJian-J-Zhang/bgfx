@@ -7,6 +7,7 @@
 #define BGFX_P_H_HEADER_GUARD
 
 #include <bx/platform.h>
+#include <vector>
 
 #ifndef BX_CONFIG_DEBUG
 #	error "BX_CONFIG_DEBUG must be defined in build script!"
@@ -591,6 +592,8 @@ namespace bgfx
 	extern CallbackI* g_callback;
 	extern bx::AllocatorI* g_allocator;
 	extern Caps g_caps;
+
+#include "handle_pool.h"
 
 	struct ProfilerScope
 	{
@@ -2525,6 +2528,8 @@ namespace bgfx
 			m_flush   = false;
 			m_numScreenShots = 0;
 			m_frameNum = frameNum;
+			m_gpuPickingData = {};
+			m_screenCaptureDataList.clear();
 		}
 
 		void finish()
@@ -2658,6 +2663,9 @@ namespace bgfx
 
 		ScreenShot m_screenShot[BGFX_CONFIG_MAX_SCREENSHOTS];
 		uint8_t m_numScreenShots;
+
+		GPUPickingData m_gpuPickingData;
+		std::vector<ScreenCaptureData> m_screenCaptureDataList;
 
 		CommandBuffer m_cmdPre;
 		CommandBuffer m_cmdPost;
@@ -3520,10 +3528,10 @@ namespace bgfx
 
 			UniformCacheKey key =
 			{
-				.m_offset = 0,
-				.m_handle = _handle.idx,
-				.m_size   = 0,
-				.m_view   = _id,
+				0,
+				_handle.idx,
+				0,
+				_id,
 			};
 
 			static constexpr UniformCacheKey::KeyT kViewHandleMask = UniformCacheKey::kViewMask|UniformCacheKey::kHandleMask;
@@ -3589,9 +3597,9 @@ namespace bgfx
 
 				m_uniformEntryMap.insert(stl::make_pair(hash, UniformCacheEntry
 					{
-						.offset   = bx::narrowCast<uint32_t>(offset),
-						.size     = bx::narrowCast<uint16_t>(dataSize),
-						.refCount = 1
+						bx::narrowCast<uint32_t>(offset),
+						bx::narrowCast<uint16_t>(dataSize),
+						1
 					}) );
 
 				bx::memCopy(&m_data[offset], _value, dataSize);
@@ -3749,7 +3757,7 @@ namespace bgfx
 		virtual void createDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _size, uint16_t _flags) = 0;
 		virtual void updateDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _offset, uint32_t _size, const Memory* _mem) = 0;
 		virtual void destroyDynamicVertexBuffer(VertexBufferHandle _handle) = 0;
-		virtual void createShader(ShaderHandle _handle, const Memory* _mem) = 0;
+		virtual void createShader(ShaderHandle _handle, const Memory* _mem, bool isBinaryCode, EShaderType tShaderType) = 0;
 		virtual void destroyShader(ShaderHandle _handle) = 0;
 		virtual void createProgram(ProgramHandle _handle, ShaderHandle _vsh, ShaderHandle _fsh) = 0;
 		virtual void destroyProgram(ProgramHandle _handle) = 0;
@@ -3766,6 +3774,8 @@ namespace bgfx
 		virtual void createUniform(UniformHandle _handle, UniformType::Enum _type, uint16_t _num, const char* _name) = 0;
 		virtual void destroyUniform(UniformHandle _handle) = 0;
 		virtual void requestScreenShot(FrameBufferHandle _handle, const char* _filePath) = 0;
+		virtual void setGPUPickingData(const GPUPickingData& _data) = 0;
+		virtual void setScreenCaptureData(const ScreenCaptureData& _data) = 0;
 		virtual void updateViewName(ViewId _id, const char* _name) = 0;
 		virtual void updateUniform(uint16_t _loc, const void* _data, uint32_t _size) = 0;
 		virtual void invalidateOcclusionQuery(OcclusionQueryHandle _handle) = 0;
@@ -3996,11 +4006,31 @@ namespace bgfx
 			return &stats;
 		}
 
+		uint16_t allocIndexBufferHandle()
+		{
+			const uint16_t idx = m_indexBufferHandle.alloc();
+			if (bx::kInvalidHandle != idx)
+			{
+				m_indexBuffers.ensure(uint32_t(idx) + 1u);
+			}
+			return idx;
+		}
+
+		uint16_t allocVertexBufferHandle()
+		{
+			const uint16_t idx = m_vertexBufferHandle.alloc();
+			if (bx::kInvalidHandle != idx)
+			{
+				m_vertexBuffers.ensure(uint32_t(idx) + 1u);
+			}
+			return idx;
+		}
+
 		BGFX_API_FUNC(IndexBufferHandle createIndexBuffer(const Memory* _mem, uint16_t _flags) )
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
 
-			IndexBufferHandle handle = { m_indexBufferHandle.alloc() };
+			IndexBufferHandle handle = { allocIndexBufferHandle() };
 
 			BX_WARN(isValid(handle), "Failed to allocate index buffer handle.");
 			if (isValid(handle) )
@@ -4107,7 +4137,7 @@ namespace bgfx
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
 
-			VertexBufferHandle handle = { m_vertexBufferHandle.alloc() };
+			VertexBufferHandle handle = { allocVertexBufferHandle() };
 
 			if (isValid(handle) )
 			{
@@ -4136,7 +4166,7 @@ namespace bgfx
 				return handle;
 			}
 
-			BX_TRACE("WARNING: Failed to allocate vertex buffer handle (BGFX_CONFIG_MAX_VERTEX_BUFFERS, max: %d).", BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+			BX_TRACE("WARNING: Failed to allocate vertex buffer handle (max: %d).", m_vertexBufferHandle.getMaxHandles() );
 			release(_mem);
 
 			return BGFX_INVALID_HANDLE;
@@ -4187,7 +4217,7 @@ namespace bgfx
 			uint64_t ptr = m_dynIndexBufferAllocator.alloc(_size);
 			if (ptr == NonLocalAllocator::kInvalidBlock)
 			{
-				IndexBufferHandle indexBufferHandle = { m_indexBufferHandle.alloc() };
+				IndexBufferHandle indexBufferHandle = { allocIndexBufferHandle() };
 				if (!isValid(indexBufferHandle) )
 				{
 					BX_TRACE("Failed to allocate index buffer handle.");
@@ -4213,7 +4243,7 @@ namespace bgfx
 
 		uint64_t allocIndexBuffer(uint32_t _size, uint16_t _flags)
 		{
-			IndexBufferHandle indexBufferHandle = { m_indexBufferHandle.alloc() };
+			IndexBufferHandle indexBufferHandle = { allocIndexBufferHandle() };
 			if (!isValid(indexBufferHandle) )
 			{
 				BX_TRACE("Failed to allocate index buffer handle.");
@@ -4370,7 +4400,7 @@ namespace bgfx
 			uint64_t ptr = m_dynVertexBufferAllocator.alloc(_size);
 			if (ptr == NonLocalAllocator::kInvalidBlock)
 			{
-				VertexBufferHandle vertexBufferHandle = { m_vertexBufferHandle.alloc() };
+				VertexBufferHandle vertexBufferHandle = { allocVertexBufferHandle() };
 				if (!isValid(vertexBufferHandle) )
 				{
 					BX_TRACE("Failed to allocate dynamic vertex buffer handle.");
@@ -4397,11 +4427,11 @@ namespace bgfx
 
 		uint64_t allocVertexBuffer(uint32_t _size, uint16_t _flags)
 		{
-			VertexBufferHandle vertexBufferHandle = { m_vertexBufferHandle.alloc() };
+			VertexBufferHandle vertexBufferHandle = { allocVertexBufferHandle() };
 
 			if (!isValid(vertexBufferHandle) )
 			{
-				BX_TRACE("WARNING: Failed to allocate vertex buffer handle (BGFX_CONFIG_MAX_VERTEX_BUFFERS, max: %d).", BGFX_CONFIG_MAX_VERTEX_BUFFERS);
+				BX_TRACE("WARNING: Failed to allocate vertex buffer handle (max: %d).", m_vertexBufferHandle.getMaxHandles() );
 				return NonLocalAllocator::kInvalidBlock;
 			}
 
@@ -4507,7 +4537,7 @@ namespace bgfx
 
 				dvb.m_handle.idx  = uint16_t(ptr>>32);
 				dvb.m_offset      = uint32_t(ptr);
-				dvb.m_size        = size;
+				dvb.m_size        = _mem->size;
 				dvb.m_numVertices = _mem->size / dvb.m_stride;
 				dvb.m_startVertex = bx::strideAlign(dvb.m_offset, dvb.m_stride)/dvb.m_stride;
 			}
@@ -4594,7 +4624,7 @@ namespace bgfx
 		{
 			TransientIndexBuffer* tib = NULL;
 
-			IndexBufferHandle handle = { m_indexBufferHandle.alloc() };
+			IndexBufferHandle handle = { allocIndexBufferHandle() };
 			BX_WARN(isValid(handle), "Failed to allocate transient index buffer handle.");
 			if (isValid(handle) )
 			{
@@ -4649,7 +4679,7 @@ namespace bgfx
 		{
 			TransientVertexBuffer* tvb = NULL;
 
-			VertexBufferHandle handle = { m_vertexBufferHandle.alloc() };
+			VertexBufferHandle handle = { allocVertexBufferHandle() };
 
 			BX_WARN(isValid(handle), "Failed to allocate transient vertex buffer handle.");
 			if (isValid(handle) )
@@ -4733,7 +4763,7 @@ namespace bgfx
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
 			BX_UNUSED(_num);
-			IndirectBufferHandle handle = { m_vertexBufferHandle.alloc() };
+			IndirectBufferHandle handle = { allocVertexBufferHandle() };
 
 			BX_WARN(isValid(handle), "Failed to allocate draw indirect buffer handle.");
 			if (isValid(handle) )
@@ -4916,6 +4946,71 @@ namespace bgfx
 			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::CreateShader);
 			cmdbuf.write(handle);
 			cmdbuf.write(_mem);
+			cmdbuf.write(true); // is binary code
+			cmdbuf.write(EShaderType::Count);
+
+			setDebugNameForHandle(handle);
+
+			return handle;
+		}
+
+		BGFX_API_FUNC(ShaderHandle createShader(const Memory* _mem, EShaderType _shaderType, const UniformDescription* _uniforms, uint16_t _uniformCount))
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+
+			const uint32_t shaderHash = bx::hash<bx::HashMurmur2A>(_mem->data, _mem->size);
+			const uint16_t idx = m_shaderHashMap.find(shaderHash);
+			if (kInvalidHandle != idx)
+			{
+				ShaderHandle handle = { idx };
+				shaderIncRef(handle);
+				release(_mem);
+				return handle;
+			}
+
+			ShaderHandle handle = { m_shaderHandle.alloc() };
+
+			if (!isValid(handle))
+			{
+				BX_TRACE("Failed to allocate shader handle.");
+				release(_mem);
+				return BGFX_INVALID_HANDLE;
+			}
+
+			bool ok = m_shaderHashMap.insert(shaderHash, handle.idx);
+			BX_ASSERT(ok, "Shader already exists!"); BX_UNUSED(ok);
+
+			ShaderRef& sr = m_shaderRef[handle.idx];
+			sr.m_refCount = 1;
+			sr.m_hashIn = 0;
+			sr.m_hashOut = 0;
+			sr.m_num = 0;
+			sr.m_uniforms = NULL;
+
+			UniformHandle* uniforms = (UniformHandle*)BX_STACK_ALLOC(_uniformCount * sizeof(UniformHandle));
+
+			for (uint16_t i = 0; i < _uniformCount; ++i)
+			{
+				PredefinedUniform::Enum predefined = nameToPredefinedUniformEnum(_uniforms[i].mName.c_str());
+		        if (PredefinedUniform::Count == predefined && UniformType::End != _uniforms[i].mType)
+		        {
+			        uniforms[sr.m_num] = createUniform(_uniforms[i].mName.c_str(), UniformFreq::Count, UniformType::Enum(_uniforms[i].mType), _uniforms[i].mCount);
+			        sr.m_num++;
+		        }
+			}
+
+			if (0 != sr.m_num)
+			{
+				uint32_t size = sr.m_num * sizeof(UniformHandle);
+				sr.m_uniforms = (UniformHandle*)bx::alloc(g_allocator, size);
+				bx::memCopy(sr.m_uniforms, uniforms, size);
+			}
+
+			CommandBuffer& cmdbuf = getCommandBuffer(CommandBuffer::CreateShader);
+			cmdbuf.write(handle);
+			cmdbuf.write(_mem);
+			cmdbuf.write(false); // not binary code
+			cmdbuf.write(_shaderType);
 
 			setDebugNameForHandle(handle);
 
@@ -5311,7 +5406,7 @@ namespace bgfx
 			cmdbuf.write(_handle);
 			cmdbuf.write(_data);
 			cmdbuf.write(_mip);
-			return m_submit->m_frameNum + 2;
+			return m_submit->m_frameNum;
 		}
 
 		void resizeTexture(TextureHandle _handle, uint16_t _width, uint16_t _height, uint8_t _numMips, uint16_t _numLayers)
@@ -5766,6 +5861,22 @@ namespace bgfx
 			screenShot.filePath.set(_filePath);
 		}
 
+		BGFX_API_FUNC(void setGPUPickingData(const GPUPickingData& _data))
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+
+			BGFX_CHECK_HANDLE_INVALID_OK("setGPUPickingData", m_frameBufferHandle, _data.mHandle);
+
+			m_submit->m_gpuPickingData = _data;
+		}
+
+		BGFX_API_FUNC(void setScreenCaptureData(const ScreenCaptureData& _data))
+		{
+			BGFX_MUTEX_SCOPE(m_resourceApiLock);
+
+			m_submit->m_screenCaptureDataList.emplace_back(_data);
+		}
+
 		BGFX_API_FUNC(void setPaletteColor(uint8_t _index, const float _rgba[4]) )
 		{
 			BGFX_MUTEX_SCOPE(m_resourceApiLock);
@@ -6005,8 +6116,8 @@ namespace bgfx
 		uint64_t m_tempKeys[BGFX_CONFIG_MAX_DRAW_CALLS];
 		RenderItemCount m_tempValues[BGFX_CONFIG_MAX_DRAW_CALLS];
 
-		IndexBuffer  m_indexBuffers[BGFX_CONFIG_MAX_INDEX_BUFFERS];
-		VertexBuffer m_vertexBuffers[BGFX_CONFIG_MAX_VERTEX_BUFFERS];
+		GrowableHandleArray<IndexBuffer>  m_indexBuffers;
+		GrowableHandleArray<VertexBuffer> m_vertexBuffers;
 
 		DynamicIndexBuffer  m_dynamicIndexBuffers[BGFX_CONFIG_MAX_DYNAMIC_INDEX_BUFFERS];
 		DynamicVertexBuffer m_dynamicVertexBuffers[BGFX_CONFIG_MAX_DYNAMIC_VERTEX_BUFFERS];
@@ -6023,10 +6134,10 @@ namespace bgfx
 		NonLocalAllocator m_dynVertexBufferAllocator;
 		bx::HandleAllocT<BGFX_CONFIG_MAX_DYNAMIC_VERTEX_BUFFERS> m_dynamicVertexBufferHandle;
 
-		bx::HandleAllocT<BGFX_CONFIG_MAX_INDEX_BUFFERS> m_indexBufferHandle;
+		GrowableHandleAlloc m_indexBufferHandle;
 		bx::HandleAllocT<BGFX_CONFIG_MAX_VERTEX_LAYOUTS > m_layoutHandle;
 
-		bx::HandleAllocT<BGFX_CONFIG_MAX_VERTEX_BUFFERS> m_vertexBufferHandle;
+		GrowableHandleAlloc m_vertexBufferHandle;
 		bx::HandleAllocT<BGFX_CONFIG_MAX_SHADERS> m_shaderHandle;
 		bx::HandleAllocT<BGFX_CONFIG_MAX_PROGRAMS> m_programHandle;
 		bx::HandleAllocT<BGFX_CONFIG_MAX_TEXTURES> m_textureHandle;
